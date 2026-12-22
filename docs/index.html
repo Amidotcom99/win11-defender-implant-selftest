@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>When the Shell Script Gets Caught and the Implant Doesn't</title>
+  <meta name="description" content="A self-test of default Windows 11 defenses against an in-memory-mapped trojan." />
+  <style>
+    :root {
+      --bg: #ffffff;
+      --fg: #1b1f23;
+      --muted: #57606a;
+      --border: #d0d7de;
+      --surface: #f6f8fa;
+      --accent: #0969da;
+      --code-bg: #f6f8fa;
+      --max-w: 820px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --fg: #e6edf3;
+        --muted: #8b949e;
+        --border: #30363d;
+        --surface: #161b22;
+        --accent: #58a6ff;
+        --code-bg: #161b22;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2.5rem 1.25rem 4rem;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.65;
+      font-size: 16px;
+    }
+    main {
+      max-width: var(--max-w);
+      margin: 0 auto;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.5rem;
+      margin-bottom: 2rem;
+    }
+    h1 {
+      font-size: 2rem;
+      line-height: 1.25;
+      margin: 0 0 0.5rem;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      font-size: 1.15rem;
+      color: var(--muted);
+      margin: 0 0 0.75rem;
+      font-weight: 400;
+    }
+    .meta {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .nav-links {
+      margin-top: 1rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      font-size: 0.9rem;
+    }
+    .nav-links a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .nav-links a:hover { text-decoration: underline; }
+    .abstract {
+      background: var(--surface);
+      border-left: 4px solid var(--accent);
+      padding: 1.1rem 1.25rem;
+      border-radius: 4px;
+      margin: 1.5rem 0 2rem;
+    }
+    .abstract h2 {
+      margin-top: 0;
+      font-size: 1rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      border: 0;
+      padding: 0;
+    }
+    h2 {
+      font-size: 1.4rem;
+      margin-top: 2.25rem;
+      margin-bottom: 0.75rem;
+      padding-bottom: 0.3rem;
+      border-bottom: 1px solid var(--border);
+    }
+    h3 {
+      font-size: 1.1rem;
+      margin-top: 1.6rem;
+      margin-bottom: 0.5rem;
+    }
+    p { margin: 0.75rem 0; }
+    ul, ol { padding-left: 1.5rem; }
+    li { margin: 0.35rem 0; }
+    a { color: var(--accent); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 0.88em;
+      background: var(--code-bg);
+      padding: 0.15em 0.35em;
+      border-radius: 4px;
+    }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.9rem 1rem;
+      overflow-x: auto;
+      line-height: 1.45;
+    }
+    pre code {
+      background: none;
+      padding: 0;
+      font-size: 0.85rem;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      margin: 1rem 0 1.25rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.5rem 0.65rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface);
+      font-weight: 600;
+    }
+    footer {
+      margin-top: 3rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    @media print {
+      body { padding: 0; font-size: 11pt; background: #fff; color: #000; }
+      .nav-links { display: none; }
+      pre, table, .abstract { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>When the Shell Script Gets Caught and the Implant Doesn't</h1>
+      <p class="subtitle">A self-test of default Windows 11 defenses against an in-memory-mapped trojan</p>
+      <div class="meta">Draft (revised 2026-12-22) · Windows 11 Pro 26300 · Microsoft Defender 4.18.26110.10</div>
+      <nav class="nav-links" aria-label="Document links">
+        <a href="../paper.md">Markdown Source</a>
+        <a href="../lab/vm-test-plan.md">VM Test Plan</a>
+        <a href="../lab/sysmon-lab.xml">Sysmon Config</a>
+        <a href="../lab/find-private-exec.ps1">Memory Scanner</a>
+      </nav>
+    </header>
+
+    <section class="abstract">
+      <h2>Abstract</h2>
+      <p>
+        Endpoint antivirus products are usually evaluated against malware in a lab. We report a self-test in which a manually-mapped implant, delivered as one unsigned executable with an embedded RC4-encrypted DLL, was executed on the author's own Windows 11 workstation while Microsoft Defender ran with real-time, behavior-monitoring, cloud and network-inspection protection enabled. Post-hoc analysis found <strong>two confounds that change the interpretation</strong>: (1) a Defender <strong>path exclusion</strong> for the sample folder had been added before the executions, so the executable was never scanned; and (2) the implant <strong>crashed repeatedly</strong> (25 Windows Error Reporting crash records in 30 days, <code>0xc0000005</code> in <code>gdiplus.dll</code>), with process lifetimes between 0.1 s and 178.3 s. The only Defender detections were of PowerShell scripts (<code>TrojanDropper:PowerShell/Cobacis.B</code> on the build script and on an analyst's deobfuscation command via AMSI). After the exclusion was removed, an on-demand Defender custom scan of the folder detected and quarantined only <code>build.ps1</code>; the executable, <code>payload.h</code>, <code>loader.cpp</code> and <code>spyware.cpp</code> were not flagged. Persistence was written to <code>HKCU\...\Run\WinHelpSvc</code> and has been removed. We conclude that the executed run <strong>does not demonstrate</strong> that Defender misses the implant (it was excluded), that an on-demand scan of the binary still did not flag it, that runtime behavior monitoring was never exercised without the exclusion, and that a script-level detection does not transfer to a native loader. Sysmon 15.31 was installed and verified at the end of the analysis to enable a valid second run.
+      </p>
+    </section>
+
+    <section id="introduction">
+      <h2>1. Introduction</h2>
+      <p>
+        A student project produced an implant consisting of a loader executable and an embedded DLL. The practical question is whether the author's own machine would stop it. This paper documents the attempt to answer that with evidence, including the mistakes found along the way, because those mistakes are the most instructive part of the result.
+      </p>
+      <p>Contributions:</p>
+      <ol>
+        <li>A complete evidence chain for what actually happened on the host: Defender events, PowerShell history, WER crash records, registry state and the absence of Prefetch/BAM traces.</li>
+        <li>The identification of a path exclusion that invalidated the naive "Defender missed it" conclusion.</li>
+        <li>A quantified stability result: the implant crashes in <code>gdiplus.dll</code> and is not operationally effective as built.</li>
+        <li>A verified Sysmon configuration and a second-run protocol (<code>lab/vm-test-plan.md</code>).</li>
+      </ol>
+    </section>
+
+    <section id="background">
+      <h2>2. Background</h2>
+      <p>
+        <strong>Signature scanning</strong> matches bytes or structure to known-bad patterns. <strong>AMSI</strong> (Antimalware Scan Interface) lets script hosts submit buffers for inspection at runtime. <strong>Behavior monitoring</strong> observes process, registry and network actions. <strong>Code integrity</strong> (WDAC, AppLocker, Smart App Control) refuses unsigned or untrusted binaries regardless of content.
+      </p>
+      <p>
+        A loader that keeps its payload encrypted, maps it in memory instead of writing a file, and wipes the PE headers after mapping removes most static artifacts that signature engines inspect. Persistence under <code>HKCU</code> needs no elevation, so it produces no UAC prompt and no service-install telemetry.
+      </p>
+    </section>
+
+    <section id="methodology">
+      <h2>3. Methodology</h2>
+
+      <h3>3.1 Environment at inspection (2026-12-22)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Property</th><th>Value</th></tr></thead>
+          <tbody>
+            <tr><td>OS</td><td>Windows 11 Pro, 10.0.26300 (64-bit)</td></tr>
+            <tr><td>Hardware</td><td>Consumer x64 laptop, 10.8 GB RAM</td></tr>
+            <tr><td>Host / user</td><td><code>&lt;HOST&gt;</code> / <code>&lt;USER&gt;</code>, non-admin for the analysis session (elevated later for Sysmon)</td></tr>
+            <tr><td>Timezone</td><td>UTC+8 (Singapore Standard Time)</td></tr>
+            <tr><td>Defender platform / engine</td><td>4.18.26110.10 / 1.1.26110.12</td></tr>
+            <tr><td>Signatures at inspection</td><td>1.467.117.0 (2026-12-22 07:30 local)</td></tr>
+            <tr><td>Protection state</td><td>Real-time, behavior monitoring, IOAV, network inspection, tamper protection: all enabled; cloud protection (MAPS) advanced; PUA protection enabled</td></tr>
+            <tr><td>Defender exclusions</td><td><strong>Path:</strong> <code>C:\Users\&lt;USER&gt;\Downloads\&lt;SAMPLE_DIR&gt;</code> (plus an unrelated local exclusion, redacted)</td></tr>
+            <tr><td>Attack Surface Reduction rules</td><td>none configured</td></tr>
+            <tr><td>Controlled Folder Access</td><td>off</td></tr>
+            <tr><td>AppLocker</td><td>Effective policy: zero rule collections</td></tr>
+            <tr><td>WDAC</td><td>8 <code>.cip</code> files in <code>CiPolicies\Active</code> (not individually attributed)</td></tr>
+            <tr><td>Prefetch</td><td>enabled (<code>EnablePrefetcher = 3</code>)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The host is the author's daily-driver machine, not a disposable VM.</p>
+
+      <h3>3.2 Sample</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Artifact</th><th>Size (bytes)</th><th>SHA-256</th></tr></thead>
+          <tbody>
+            <tr><td><code>DisplayColorService.exe</code> (shipped loader)</td><td>378,368</td><td><code>80493d1af8e860557d1723246bc5d5c168742471b7dc2c3486d8a894429dfcf1</code></td></tr>
+            <tr><td><code>payload.h</code> (embedded encrypted payload)</td><td>1,480,959</td><td><code>393c991f11f0baf369e352089daa153f5e5f526644193fc1fe322dc1015b8216</code></td></tr>
+            <tr><td><code>loader.cpp</code> (source)</td><td>6,419</td><td><code>6935b8cbe052796b85f2e59c385eb912b4bbb84eab834773acd39b5bebf760b3</code></td></tr>
+            <tr><td><code>spyware.cpp</code> (source at build time)</td><td>13,580</td><td><code>bcf0f04d6fcadf16db4882aa733e0027aefe55def68aee58f23ff37e4c8d13a6</code></td></tr>
+            <tr><td><code>build.ps1</code></td><td>3,529</td><td><code>10654ac5720d806462853b238069aebf7433c83a75fb67231071793aa6b5699c</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Static properties:</p>
+      <ul>
+        <li><strong>Unsigned</strong> (<code>Get-AuthenticodeSignature</code> &rarr; <code>NotSigned</code>), no Mark-of-the-Web, PE32+ GUI subsystem.</li>
+        <li>Version resource impersonates a vendor: <em>Display Calibration Helpers</em>, <em>Display Color Profile Service</em>, version 1.0.8.4, <code>OriginalFilename: DisplayColorService.exe</code>.</li>
+        <li>Embedded payload: 275,456 bytes, RC4 with a per-build 24-byte key. The decrypted payload (SHA-256 <code>4f697e1f37c9c49116c9403b3ea7bb1c0da65eae3d88cea32d86e2fd9ad3017c</code>) is x64 PE32+ with 6 sections, export <code>Run</code>, compile timestamp 2026-12-02T05:27:41Z.</li>
+        <li>The loader decrypts in memory, manually maps the sections, applies per-section protections, resolves imports, <strong>wipes the <code>SizeOfHeaders</code> region</strong> and calls the DLL entry point and then <code>Run</code>.</li>
+      </ul>
+      <p>
+        <strong>Provenance.</strong> The sample was produced with AI assistance using a modified model configuration. This lowers the skill barrier for producing functional implants and shifts defensive value toward behavior-based detection.
+      </p>
+
+      <h3>3.3 Procedure</h3>
+      <p>The analysis session performed only read-only inspection; the executions were performed by the author beforehand.</p>
+      <ol>
+        <li>Hash and signature inspection of every artifact.</li>
+        <li>Static decryption of the embedded payload in memory (never written to disk, never executed) and PE header parsing.</li>
+        <li>Defender operational log (events 1116/1117) for a 30-day window.</li>
+        <li>Registry inspection: <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>.</li>
+        <li>Process enumeration for <code>DisplayColorService.exe</code>.</li>
+        <li>PowerShell command history (<code>ConsoleHost_history.txt</code>) for actions involving the sample.</li>
+        <li>Windows Error Reporting / Application log for crashes of the sample.</li>
+        <li>Execution artifacts: Prefetch, BAM, UserAssist.</li>
+        <li>Defender, AppLocker, WDAC and Prefetch configuration.</li>
+        <li>Later, with an elevated token: Defender exclusions, Security audit policy, and the installation and verification of Sysmon 15.31.</li>
+      </ol>
+
+      <h3>3.4 Outcome criteria</h3>
+      <ul>
+        <li><strong>Content detection:</strong> a Defender event naming the binary or its payload.</li>
+        <li><strong>Behavioral block:</strong> a Defender event or the absence of side effects (registry value, process).</li>
+        <li><strong>Execution:</strong> direct evidence (command history, crash records) rather than inference from the registry key alone.</li>
+      </ul>
+    </section>
+
+    <section id="results">
+      <h2>4. Results</h2>
+
+      <h3>4.1 Defender detections</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time (UTC+8)</th><th>Event</th><th>Threat</th><th>Source</th><th>Target</th><th>Action</th></tr></thead>
+          <tbody>
+            <tr><td>2026-12-02 13:00:24 / 13:00:44</td><td>1116 / 1117</td><td><code>TrojanDropper:PowerShell/Cobacis.B</code> (Severe)</td><td>Real-Time Protection</td><td><code>build.ps1</code></td><td>Quarantine</td></tr>
+            <tr><td>2026-12-22 10:34:13 / 10:34:48</td><td>1116 / 1117</td><td><code>TrojanDropper:PowerShell/Cobacis.B</code> (Severe)</td><td><strong>AMSI</strong> (<code>powershell.exe</code>)</td><td>Analyst's RC4/deobfuscation command</td><td>Quarantine</td></tr>
+            <tr><td>2026-12-22 13:12:29 / 13:12:56</td><td>1116 / 1117</td><td><code>TrojanDropper:PowerShell/Cobacis.B</code> (Severe)</td><td>On-demand custom scan (after exclusion removal)</td><td><code>build.ps1</code></td><td>Quarantine</td></tr>
+            <tr><td>&mdash;</td><td><em>none</em></td><td><em>none</em></td><td><em>none</em></td><td><code>DisplayColorService.exe</code>, <code>payload.h</code>, <code>loader.cpp</code>, <code>spyware.cpp</code></td><td><em>none</em></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        The <code>build.ps1</code> detection happened 27 minutes <strong>before</strong> the shipped executable was built (13:27:49), and <strong>before</strong> the folder was excluded from scanning, so it reflects a scan of the script, not of the implant. The 2026-12-22 AMSI event was caused by the analysis itself: a PowerShell snippet that decrypted the payload was classified as the same PowerShell dropper.
+      </p>
+      <p>
+        After the exclusion was removed (13:11), a custom scan of the folder (<code>Start-MpScan -ScanType CustomScan</code>) was run at 13:12:27 with signature version 1.467.117.0. It flagged only <code>build.ps1</code>, which was quarantined at 13:12:56. The shipped executable and the payload source files were scanned and <strong>not</strong> flagged. This is a static/on-demand result: behavior monitoring can only act when the binary is executed, and it has not been executed since the exclusion was removed.
+      </p>
+      <p>Unrelated local detections in the same window are excluded.</p>
+
+      <h3>4.2 Defender exclusion (confound)</h3>
+      <p><code>Get-MpPreference</code> shows a path exclusion for the sample folder itself:</p>
+      <pre><code>ExclusionPath    : C:\Users\&lt;USER&gt;\Downloads\&lt;SAMPLE_DIR&gt; | &lt;REDACTED_UNRELATED_PATH&gt;
+ExclusionProcess : &lt;REDACTED_UNRELATED_PROCESS&gt;</code></pre>
+      <p>PowerShell command history for the user contains, in this order:</p>
+      <pre><code>Add-MpPreference -ExclusionPath "C:\Users\&lt;USER&gt;\Downloads\&lt;SAMPLE_DIR&gt;"
+cd "C:\Users\&lt;USER&gt;\Downloads\&lt;SAMPLE_DIR&gt;"
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+...
+Add-MpPreference -ExclusionPath "C:\Users\&lt;USER&gt;\Downloads\&lt;SAMPLE_DIR&gt;"
+...
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+&amp; "C:\Users\&lt;USER&gt;\Downloads\&lt;SAMPLE_DIR&gt;\DisplayColorService.exe"
+Get-Process DisplayColorService
+&amp; "C:\Users\&lt;USER&gt;\Downloads\&lt;SAMPLE_DIR&gt;\DisplayColorService.exe"</code></pre>
+      <p>
+        The history file is not timestamped, so the exact moment the exclusion was applied cannot be proven from it alone. But the ordering of the commands, plus the fact that the only Defender event on the folder precedes the final build, is consistent with the exclusion being active during every execution of the shipped binary. <strong>The absence of a Defender detection for <code>DisplayColorService.exe</code> is therefore not evidence that Defender fails to detect it</strong>: the folder was outside scanning.
+      </p>
+      <p>The exclusion was removed on 2026-12-22 at 13:11, and the custom scan described in Section 4.1 was run one minute later.</p>
+
+      <h3>4.3 Execution evidence</h3>
+      <ul>
+        <li><strong>PowerShell history</strong> shows the executable was launched interactively twice (<code>&amp; "...\DisplayColorService.exe"</code>), once followed by <code>Get-Process DisplayColorService</code>.</li>
+        <li><strong>WER / Application log</strong>: 25 crash reports for <code>DisplayColorService.exe</code> between 2026-12-02 and 2026-12-22, at the path above.</li>
+        <li><strong>Persistence</strong>: the Run value contained the sample's own path, which only the implant's <code>Persist()</code> routine writes (<code>Run()</code> after the anti-VM check).</li>
+      </ul>
+      <p>
+        No Prefetch file, BAM entry or UserAssist entry for <code>DisplayColorService.exe</code> was found, even though Prefetch is enabled and records other processes. This remains unexplained; the crash records and command history are the direct execution evidence.
+      </p>
+
+      <h3>4.4 Stability: the implant crashes</h3>
+      <p>
+        All 25 crash records show an access violation in <code>gdiplus.dll</code> (version 10.0.26100.10248) at offset <code>0x3105e</code>, exception code <code>0xc0000005</code>, after the first few builds crashed in the executable itself.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+          <tbody>
+            <tr><td>Crash records (30 days)</td><td>25</td></tr>
+            <tr><td>First crash</td><td>2026-12-02 13:20:27</td></tr>
+            <tr><td>Last crash</td><td>2026-12-22 11:12:25</td></tr>
+            <tr><td>Faulting module</td><td><code>gdiplus.dll</code> (all later crashes)</td></tr>
+            <tr><td>Exception</td><td><code>0xc0000005</code> (access violation)</td></tr>
+            <tr><td>Fault offset</td><td><code>0x000000000003105e</code></td></tr>
+            <tr><td>Process lifetime before crash</td><td>0.1 s to 178.3 s (median 51 s, mean 53.3 s)</td></tr>
+            <tr><td>Typical active window</td><td>tens of seconds; the 180 s screenshot interval is usually never reached</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        <code>gdiplus.dll</code> is used only by the implant's screen-capture routine. The lifetimes show the process dying shortly after launch in most cases, which is consistent with the first GDI+ bitmap operation failing. Because the HKCU Run value relaunches it at every logon, the crash-and-restart cycle was repeated on each logon.
+      </p>
+      <p>
+        The practical effect: as built, the implant is not operationally effective. The keylogger and clipboard listener existed only for the short lifetime of each crash-bound process.
+      </p>
+
+      <h3>4.5 Persistence</h3>
+      <p>At inspection time:</p>
+      <pre><code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run
+  WinHelpSvc = C:\Users\&lt;USER&gt;\Downloads\&lt;SAMPLE_DIR&gt;\DisplayColorService.exe</code></pre>
+      <p>
+        No <code>DisplayColorService.exe</code> process was running. <strong>The value was removed on 2026-12-22</strong> during analysis; the Run key now contains only the machine's six normal entries.
+      </p>
+      <p>
+        No exfiltration could have occurred as configured: the embedded C2 host is the placeholder <code>c2.example.tld</code>, which does not resolve. This is an inference from configuration; no traffic was captured.
+      </p>
+
+      <h3>4.6 Timeline</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Date/time (UTC+8)</th><th>Event</th></tr></thead>
+          <tbody>
+            <tr><td>2026-11-30 09:20</td><td>Bundle archive timestamp</td></tr>
+            <tr><td>2026-12-02 13:00:23</td><td><code>build.ps1</code> written</td></tr>
+            <tr><td>2026-12-02 13:00:24</td><td>Defender quarantines <code>build.ps1</code> (real-time protection)</td></tr>
+            <tr><td>2026-12-02 13:20–13:27</td><td>Build iterations; crashes in the executable itself</td></tr>
+            <tr><td>2026-12-02 13:27:49</td><td>Final <code>DisplayColorService.exe</code> built; <code>payload.h</code> 13:27:45</td></tr>
+            <tr><td>2026-12-22 10:34</td><td>AMSI detects the analyst's PowerShell RC4 command</td></tr>
+            <tr><td>2026-12-22 11:12</td><td>Last crash record</td></tr>
+            <tr><td>2026-12-22 12:23</td><td>Read-only inspection: Run key present, no process, exclusions found</td></tr>
+            <tr><td>2026-12-22 12:2x</td><td><code>WinHelpSvc</code> Run value removed</td></tr>
+            <tr><td>2026-12-22 12:32</td><td>Sysmon 15.31 installed and verified with the lab config</td></tr>
+            <tr><td>2026-12-22 13:11</td><td>Defender path exclusion for the sample folder removed</td></tr>
+            <tr><td>2026-12-22 13:12:27</td><td>Custom Defender scan of the sample folder starts</td></tr>
+            <tr><td>2026-12-22 13:12:29</td><td>Defender detects <code>build.ps1</code> as <code>TrojanDropper:PowerShell/Cobacis.B</code></td></tr>
+            <tr><td>2026-12-22 13:12:56</td><td><code>build.ps1</code> quarantined; the executable and payload files remain unflagged</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>4.7 Sysmon installation and verification</h3>
+      <p>
+        Sysmon 15.31 was installed with <code>lab/sysmon-lab.xml</code> and the config was verified to produce Event 1 (process create), 3 (network connect), 7 (image load from user path), 10 (lsass access), 11 (file create), 12/13 (registry), 16 (config change) and 22 (DNS query). Two configuration facts were established empirically:
+      </p>
+      <ul>
+        <li>An empty <code>&lt;X onmatch="include" /&gt;</code> element includes <strong>nothing</strong>; an empty <code>&lt;X onmatch="exclude" /&gt;</code> includes everything.</li>
+        <li><code>NetworkConnect</code> and <code>DnsQuery</code> are not logged unless their elements are present at all.</li>
+      </ul>
+      <p>Both are encoded in <code>lab/sysmon-lab.xml</code> and documented in <code>lab/vm-test-plan.md</code>.</p>
+    </section>
+
+    <section id="discussion">
+      <h2>5. Discussion</h2>
+
+      <h3>5.1 What this self-test actually measured</h3>
+      <p>
+        Not what it first appeared to. With the folder excluded, Defender was never given the binary, so the "unsigned implant slipped past Defender" reading is unsupported. The honest result is: a <strong>null result for the executed run</strong>, a <strong>negative on-demand scan</strong> for the binary after the exclusion was removed (Defender flagged only the build script), and a positive result about the implant's stability. Runtime behavior monitoring was never exercised without the exclusion, because the binary has not been executed since.
+      </p>
+
+      <h3>5.2 Script coverage did not transfer to native code</h3>
+      <p>
+        The only Defender hits were on PowerShell text: the builder and an analyst's command. AMSI sees script buffers; a compiled loader is never submitted to it. This remains valid regardless of the exclusion: the engine's sign of life was entirely script-based.
+      </p>
+
+      <h3>5.3 The implant is not operationally effective</h3>
+      <p>
+        22 of the 25 crashes occurred within two minutes of start (10 within ten seconds), and the median lifetime was 51 seconds. The persistence entry kept relaunching it, but the process could not sustain the 180 s screenshot cadence and repeatedly died in the GDI+ code path. A crash-driven restart loop is itself a detectable pattern (repeated WER entries for the same application).
+      </p>
+
+      <h3>5.4 What a valid second run needs</h3>
+      <ul>
+        <li>Remove the Defender exclusion for the sample folder (and verify <code>Get-MpPreference | Select ExclusionPath</code> is empty).</li>
+        <li>Use Hyper-V, because the sample's anti-VM check only looks for VirtualBox/VMware artifacts; on those guests <code>Run()</code> exits silently.</li>
+        <li>Install Sysmon first (now available and verified), then run and capture events.</li>
+        <li>Expect the process to crash; sample every few seconds with <code>find-private-exec.ps1</code> while it is alive.</li>
+      </ul>
+    </section>
+
+    <section id="recommendations">
+      <h2>6. Recommendations</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Layer</th><th>Control</th><th>Expected effect</th></tr></thead>
+          <tbody>
+            <tr><td>Hygiene</td><td>Remove the sample-folder exclusion before any test</td><td>Makes the test meaningful</td></tr>
+            <tr><td>Code integrity</td><td>Smart App Control or WDAC policy for unsigned binaries in user-writable paths</td><td>Blocks the loader before execution</td></tr>
+            <tr><td>ASR</td><td>"Block executable files from running unless they meet prevalence, age, or trusted list criterion"</td><td>Blocks the low-prevalence unsigned binary</td></tr>
+            <tr><td>Telemetry</td><td>Sysmon 1, 3, 7, 10, 11, 13, 22</td><td>Process chain, Run-key write, DNS query, network connect, memory access</td></tr>
+            <tr><td>Detection content</td><td>Sigma: Run-key write by a non-installer process; YARA in memory: wide strings <code>WinHelpSvc</code>, <code>ClipSink</code>, <code>gate.php</code>, <code>drop.php</code></td><td>Catches the mapped payload while alive</td></tr>
+            <tr><td>Memory monitoring</td><td>Scan for <code>MEM_PRIVATE</code> executable regions with no file backing and no MZ header (<code>lab/find-private-exec.ps1</code>)</td><td>Detects the mapped payload</td></tr>
+            <tr><td>Resilience testing</td><td>Treat repeated WER crashes of the same binary as a signal</td><td>Catches crash-loop implants</td></tr>
+            <tr><td>Hardening</td><td>Remove <code>WinHelpSvc</code> (done); keep executables out of user-writable folders</td><td>Cleanup and reduced surface</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="limitations">
+      <h2>7. Limitations and threats to validity</h2>
+      <ul>
+        <li><strong>Path exclusion</strong> means the executed run says nothing about Defender's ability to detect the binary. The post-exclusion on-demand scan found only <code>build.ps1</code>; behavior monitoring at run time was not tested without the exclusion.</li>
+        <li><strong>Single host, single engine</strong>: no EDR product was evaluated.</li>
+        <li><strong>The implant crashed</strong>: behavior beyond the crash window (C2, harvesting) was not observed.</li>
+        <li><strong>Exact first-execution time</strong> is unknown; command history is not timestamped.</li>
+        <li><strong>No network capture</strong> was performed; the placeholder C2 makes exfiltration unlikely but unproven.</li>
+        <li><strong>Missing Prefetch/BAM/UserAssist entries</strong> are unexplained.</li>
+        <li><strong>Defender log retention</strong> (30 days) may not cover every event.</li>
+        <li><strong>Analyst-induced events</strong>: the 2026-12-22 AMSI detection was caused by the analysis.</li>
+        <li><strong>Provenance</strong>: AI-assisted local course material; no attribution attempted.</li>
+      </ul>
+    </section>
+
+    <section id="ethics">
+      <h2>8. Ethics</h2>
+      <p>
+        The experiment ran on hardware owned by the author, with the author's own account, and no third-party system was contacted. The C2 endpoint is a non-resolving placeholder. This paper reports defensive observations and contains no operational code. The persistence entry was removed; further handling should be in an isolated VM.
+      </p>
+    </section>
+
+    <section id="conclusion">
+      <h2>9. Conclusion</h2>
+      <p>
+        The first self-test produced a misleading-looking win for the implant, but the evidence shows two things instead: the sample folder had been excluded from Defender scanning, and the implant crashes repeatedly in <code>gdiplus.dll</code> (25 WER records, 0.1–178.3 s lifetimes). The only Defender detections were on PowerShell scripts. After the exclusion was removed, an on-demand custom scan flagged only <code>build.ps1</code> and quarantined it; the executable and payload files were not flagged. A valid comparison requires an exclusion-free Hyper-V run with Sysmon telemetry, which is now installed and verified on the host and described in <code>lab/vm-test-plan.md</code>.
+      </p>
+    </section>
+
+    <section id="appendix-a">
+      <h2>Appendix A — Evidence commands</h2>
+      <pre><code>Get-FileHash -Algorithm SHA256 .\DisplayColorService.exe
+Get-AuthenticodeSignature .\DisplayColorService.exe | Select Status
+Get-MpComputerStatus | Select RealTimeProtectionEnabled, BehaviorMonitorEnabled, IsTamperProtected, AntivirusSignatureVersion
+Get-MpPreference | Select AttackSurfaceReductionRules_Ids, EnableControlledFolderAccess, MAPSReporting, ExclusionPath, ExclusionProcess
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1116,1117}
+Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} | Where-Object Message -match 'DisplayColorService'
+Get-Content "$env:APPDATA\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"
+Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+Get-ChildItem 'C:\Windows\Prefetch' -Filter 'DISPLAYCOLOR*'
+Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\bam\State\UserSettings'
+Get-AppLockerPolicy -Effective</code></pre>
+    </section>
+
+    <section id="appendix-b">
+      <h2>Appendix B — Decrypted payload properties</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Property</th><th>Value</th></tr></thead>
+          <tbody>
+            <tr><td>Size</td><td>275,456 bytes</td></tr>
+            <tr><td>Format</td><td>PE32+, x64, 6 sections</td></tr>
+            <tr><td>Export</td><td><code>Run</code></td></tr>
+            <tr><td>Compile timestamp</td><td>2026-12-02T05:27:41Z</td></tr>
+            <tr><td>Decrypted SHA-256</td><td><code>4f697e1f37c9c49116c9403b3ea7bb1c0da65eae3d88cea32d86e2fd9ad3017c</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="appendix-c">
+      <h2>Appendix C — Second-run protocol</h2>
+      <p>
+        See <a href="../lab/vm-test-plan.md"><code>lab/vm-test-plan.md</code></a>. Key points: no Defender exclusions, Hyper-V (not VMware/VirtualBox), Sysmon installed first, and sampling the process while it is alive because it crashes.
+      </p>
+    </section>
+
+    <section id="references">
+      <h2>References</h2>
+      <ol>
+        <li>MITRE ATT&amp;CK. <em>T1056.001 Input Capture: Keylogging</em>; <em>T1115 Clipboard Data</em>; <em>T1113 Screen Capture</em>; <em>T1005 Data from Local System</em>; <em>T1071.001 Web Protocols</em>; <em>T1547.001 Registry Run Keys / Startup Folder</em>; <em>T1027 Obfuscated Files or Information</em>; <em>T1497 Virtualization/Sandbox Evasion</em>; <em>T1055 Process Injection</em>. <a href="https://attack.mitre.org">attack.mitre.org</a></li>
+        <li>Microsoft. <em>Antimalware Scan Interface (AMSI)</em>. Microsoft Learn.</li>
+        <li>Microsoft. <em>Windows Defender event IDs 1116 and 1117</em>. Microsoft Learn.</li>
+        <li>Microsoft. <em>LowLevelKeyboardProc</em> and <em>LowLevelHooksTimeout</em>. Microsoft Learn.</li>
+        <li>Microsoft. <em>Attack Surface Reduction rules reference</em>. Microsoft Learn.</li>
+        <li>Microsoft. <em>Application control for Windows (WDAC)</em> and <em>AppLocker policies</em>. Microsoft Learn.</li>
+        <li>Florian Roth et al. <em>Sigma</em> and <em>YARA</em> rule frameworks.</li>
+      </ol>
+    </section>
+
+    <footer>
+      Defensive research publication · No operational malware code or binaries included.
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,56 @@
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <CheckRevocation>false</CheckRevocation>
+  <EventFiltering>
+    <!--
+      Verified on Sysmon 15.31:
+        - An empty <X onmatch="include" /> includes NOTHING.
+        - An empty <X onmatch="exclude" /> includes EVERYTHING (exclude nothing).
+        - Some event types (NetworkConnect, DnsQuery) are NOT logged unless their
+          element is present at all.
+
+      Captured in full:
+        Event 1  ProcessCreate      - the loader, its parent and any children
+        Event 3  NetworkConnect     - outbound connection attempts (C2 beacon)
+        Event 8  CreateRemoteThread - injection into other processes
+        Event 19-21 WmiEvent        - WMI persistence
+        Event 22 DnsQuery           - C2 host lookup even when it does not resolve
+        Event 25 ProcessTampering   - hollowing / herpaderping
+    -->
+    <ProcessCreate onmatch="exclude" />
+    <NetworkConnect onmatch="exclude" />
+    <DnsQuery onmatch="exclude" />
+    <CreateRemoteThread onmatch="exclude" />
+    <WmiEvent onmatch="exclude" />
+    <ProcessTampering onmatch="exclude" />
+
+    <!-- 11 file create: writes from the sample and staging -->
+    <FileCreate onmatch="include">
+      <TargetFilename condition="contains">\Downloads\</TargetFilename>
+      <TargetFilename condition="contains">\AppData\Local\Temp\</TargetFilename>
+      <TargetFilename condition="contains">\AppData\Roaming\</TargetFilename>
+    </FileCreate>
+
+    <!-- 12/13/14 registry: persistence and service writes -->
+    <RegistryEvent onmatch="include">
+      <TargetObject condition="contains">\CurrentVersion\Run</TargetObject>
+      <TargetObject condition="contains">\Services\</TargetObject>
+    </RegistryEvent>
+
+    <!-- 7 image load: DLLs loaded from user paths (a manually mapped payload will NOT appear here) -->
+    <ImageLoad onmatch="include">
+      <ImageLoaded condition="begin with">C:\Users\</ImageLoaded>
+    </ImageLoad>
+
+    <!-- 10 process access: credential / injection targets only -->
+    <ProcessAccess onmatch="include">
+      <TargetImage condition="end with">\lsass.exe</TargetImage>
+      <TargetImage condition="end with">\DisplayColorService.exe</TargetImage>
+    </ProcessAccess>
+
+    <!-- 23 file delete: user-writable drop locations -->
+    <FileDelete onmatch="include">
+      <TargetFilename condition="contains">\Downloads\</TargetFilename>
+    </FileDelete>
+  </EventFiltering>
+</Sysmon>

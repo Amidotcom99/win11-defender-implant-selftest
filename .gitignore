@@ -1,0 +1,24 @@
+# Never commit binaries, implant source, or redistributed third-party tools
+*.exe
+*.dll
+*.sys
+*.zip
+*.7z
+*.rar
+*.cpp
+*.c
+*.h
+*.rc
+*.res
+*.obj
+*.pdb
+build.ps1
+lab/sysmon/
+lab/Sysmon.zip
+
+# Local evidence exports and OS noise
+evidence/
+*.evtx
+*.reg
+.DS_Store
+Thumbs.db
